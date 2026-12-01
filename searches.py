@@ -1,115 +1,165 @@
 import heapq
 from collections import deque
+from dataclasses import dataclass
+from itertools import count
+from typing import Any
+
+
+def _identity(node):
+    return node
+
 
 class PriorityQueue:
+    ''' Min-heap. Ties are broken by insertion order, so items never need to be comparable. '''
+
     def __init__(self):
         self.elements = []
-    
+        self._counter = count()
+
     def empty(self):
-        return len(self.elements) == 0
-    
+        return not self.elements
+
     def put(self, item, priority):
-        heapq.heappush(self.elements, (priority, item))
-    
+        heapq.heappush(self.elements, (priority, next(self._counter), item))
+
     def get(self):
-        return heapq.heappop(self.elements)[1]
+        return heapq.heappop(self.elements)[2]
 
+    def __len__(self):
+        return len(self.elements)
+
+    def __bool__(self):
+        return bool(self.elements)
+
+
+@dataclass
 class SearchResponse:
-    def __init__(self, found, cost = None, final_node = None, visited = None, all_final_nodes = None):
-        self.found = found
-        self.cost = cost
-        self.final_node = final_node
-        self.visited = visited
-        self.all_final_nodes = all_final_nodes
+    found: bool
+    cost: Any = None                # cost to final_node
+    final_node: Any = None          # the goal reached (first one, in find_all_goals mode)
+    visited: set = None             # keys of every node reached
+    path: list = None               # nodes from start to final_node, inclusive
+    distances: dict = None          # key -> cost from start (bfs / astar / dijkstra)
+    all_final_nodes: list = None    # find_all_goals mode: every goal reached...
+    all_final_costs: list = None    # ...and the cost to each one
 
-def bfs(start, is_goal_fn, get_neighbors_fn, get_key_fn, find_all_goals = False):
-    q = deque()
-    visited = set()
-    q.append((start, 0))
-    goals = []
 
-    while len(q) > 0:
+def _build_path(node, parents, get_key_fn):
+    path = [node]
+    parent = parents[get_key_fn(node)]
+    while parent is not None:
+        path.append(parent)
+        parent = parents[get_key_fn(parent)]
+    path.reverse()
+    return path
+
+
+def _goal_response(goals, costs, visited, distances=None):
+    if not goals:
+        return SearchResponse(False, visited=visited, distances=distances)
+    return SearchResponse(True, costs[0], goals[0], visited, distances=distances,
+                          all_final_nodes=goals, all_final_costs=costs)
+
+
+def bfs(start, is_goal_fn, get_neighbors_fn, get_key_fn=_identity, find_all_goals=False):
+    '''
+    Breadth-first search; every step costs 1, so cost is the shortest number of steps.
+    find_all_goals=True keeps searching and records every goal it reaches
+    (goals are not expanded further).
+    '''
+    start_key = get_key_fn(start)
+    parents = {start_key: None}
+    distances = {start_key: 0}
+    q = deque([(start, 0)])
+    goals, costs = [], []
+
+    while q:
         current, cost = q.popleft()
-        current_key = get_key_fn(current)
-        if current_key in visited:
-            continue
-        visited.add(current_key)
 
         if is_goal_fn(current):
             if not find_all_goals:
-                return SearchResponse(True, cost, current, visited)
-            else: 
-                goals.append(current)
-                continue
+                return SearchResponse(True, cost, current, set(parents),
+                                      _build_path(current, parents, get_key_fn), distances)
+            goals.append(current)
+            costs.append(cost)
+            continue
 
         for neighbor in get_neighbors_fn(current):
             neighbor_key = get_key_fn(neighbor)
-            if neighbor_key not in visited:
-                visited.add(neighbor_key)
+            if neighbor_key not in parents:
+                parents[neighbor_key] = current
+                distances[neighbor_key] = cost + 1
                 q.append((neighbor, cost + 1))
-    
-    if find_all_goals and goals:
-        return SearchResponse(True, None, None, visited, goals)
 
-    return SearchResponse(False, None, None, visited)
+    return _goal_response(goals, costs, set(parents), distances)
 
-def dfs(start, is_goal_fn, get_neighbors_fn, get_key_fn, find_all_goals = False):
-    q = deque()
-    visited = set()
-    q.appendleft((start, 0))
-    goals = []
 
-    while len(q) > 0:
-        current, cost = q.popleft()
+def dfs(start, is_goal_fn, get_neighbors_fn, get_key_fn=_identity, find_all_goals=False):
+    '''
+    Depth-first search. cost is the depth at which a goal was found, which is
+    NOT necessarily the shortest; use bfs for that.
+    '''
+    stack = [(start, 0, None)]
+    parents = {}
+    goals, costs = [], []
+
+    while stack:
+        current, cost, parent = stack.pop()
         current_key = get_key_fn(current)
-        if current_key in visited:
+        if current_key in parents:
             continue
-        visited.add(current_key)
+        parents[current_key] = parent
 
         if is_goal_fn(current):
             if not find_all_goals:
-                return SearchResponse(True, cost, current, visited)
-            else: 
-                goals.append(current)
-                continue
+                return SearchResponse(True, cost, current, set(parents),
+                                      _build_path(current, parents, get_key_fn))
+            goals.append(current)
+            costs.append(cost)
+            continue
 
         for neighbor in get_neighbors_fn(current):
+            if get_key_fn(neighbor) not in parents:
+                stack.append((neighbor, cost + 1, current))
 
-            if neighbor not in visited:
-                q.appendleft((neighbor, cost + 1))
-    
-    if find_all_goals and goals:
-        return SearchResponse(True, None, None, visited, goals)
-
-    return SearchResponse(False, None, None, visited)
+    return _goal_response(goals, costs, set(parents))
 
 
-def astar(start, is_goal_fn, heuristic_fn, cost_fn, get_neighbors_fn, get_key_fn):
+def astar(start, is_goal_fn, heuristic_fn, cost_fn, get_neighbors_fn, get_key_fn=_identity):
+    '''
+    A* search. heuristic_fn(node) must never overestimate the remaining cost.
+    cost_fn(current, neighbor) is the cost of one step.
+    '''
+    start_key = get_key_fn(start)
+    distances = {start_key: 0}
+    parents = {start_key: None}
     queue = PriorityQueue()
-    queue.put(start, 0)
-    
-    last_node = dict()
-    cost_from_start = dict()
+    queue.put((start, 0), heuristic_fn(start))
 
-    last_node[get_key_fn(start)] = None
-    cost_from_start[get_key_fn(start)] = 0
-
-    found = False
-    while not queue.empty():
-        current = queue.get()
+    while queue:
+        current, cost = queue.get()
+        current_key = get_key_fn(current)
+        if cost > distances[current_key]:
+            continue  # stale entry: a cheaper route to this node was already found
 
         if is_goal_fn(current):
-            found = True
-            break 
+            return SearchResponse(True, cost, current, set(distances),
+                                  _build_path(current, parents, get_key_fn), distances)
 
         for neighbor in get_neighbors_fn(current):
-            new_cost = cost_from_start[get_key_fn(current)] + cost_fn(current, neighbor)
-            if get_key_fn(neighbor) not in cost_from_start or new_cost < cost_from_start[get_key_fn(neighbor)]:
-                cost_from_start[get_key_fn(neighbor)] = new_cost
-                priority = new_cost + heuristic_fn(neighbor)
-                queue.put(neighbor, priority)
-                last_node[get_key_fn(neighbor)] = current
+            new_cost = cost + cost_fn(current, neighbor)
+            neighbor_key = get_key_fn(neighbor)
+            if neighbor_key not in distances or new_cost < distances[neighbor_key]:
+                distances[neighbor_key] = new_cost
+                parents[neighbor_key] = current
+                queue.put((neighbor, new_cost), new_cost + heuristic_fn(neighbor))
 
-    if found:
-        return SearchResponse(True, cost_from_start[get_key_fn(current)], current)
-    return SearchResponse(False)
+    return SearchResponse(False, visited=set(distances), distances=distances)
+
+
+def dijkstra(start, is_goal_fn, cost_fn, get_neighbors_fn, get_key_fn=_identity):
+    '''
+    A* with no heuristic. Pass is_goal_fn=lambda n: False to explore everything
+    and read the shortest cost to every node from response.distances.
+    '''
+    return astar(start, is_goal_fn, lambda n: 0, cost_fn, get_neighbors_fn, get_key_fn)
