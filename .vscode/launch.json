@@ -1,0 +1,16 @@
+{
+    "version": "0.2.0",
+    "configurations": [
+        {
+            // F5 runs whichever day file is open in the editor (e.g. 01.py).
+            // cwd is the repo root so load_input() finds ./inp/NN.txt.
+            "name": "AoC: run current file",
+            "type": "debugpy",
+            "request": "launch",
+            "program": "${file}",
+            "cwd": "${workspaceFolder}",
+            "console": "integratedTerminal",
+            "justMyCode": true
+        }
+    ]
+}
