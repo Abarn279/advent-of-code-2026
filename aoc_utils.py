@@ -9,10 +9,18 @@ from typing import NamedTuple
 # Vectors
 #
 # Immutable NamedTuples: hashing, ==, ordering, unpacking (x, y = v) and
-# indexing come for free. They hash and compare equal to plain tuples, so
-# Vector2(1, 2) and (1, 2) are interchangeable as dict/set keys, and
-# arithmetic accepts plain tuples on the right-hand side (v + (1, 0)).
+# indexing come for free, and hashing runs in C, so there's nothing to cache.
+# They hash and compare equal to plain tuples, so Vector2(1, 2) and (1, 2)
+# are interchangeable as dict/set keys, and arithmetic accepts plain tuples
+# on the right-hand side (v + (1, 0)).
+#
+# Hot methods build results with _new(Vector2, (x, y)) instead of
+# Vector2(x, y): same object, but it skips NamedTuple's Python-level
+# __new__, which is roughly half the cost of creating a vector.
 # ---------------------------------------------------------------------------
+
+_new = tuple.__new__
+
 
 class Vector2(NamedTuple):
     x: int = 0
@@ -24,9 +32,9 @@ class Vector2(NamedTuple):
         return (self.y, self.x)
 
     def manhattan_distance(self, other):
-        return abs(self.x - other[0]) + abs(self.y - other[1])
+        return abs(self[0] - other[0]) + abs(self[1] - other[1])
     def chebyshev_distance(self, other):
-        return max(abs(self.x - other[0]), abs(self.y - other[1]))
+        return max(abs(self[0] - other[0]), abs(self[1] - other[1]))
     def sqr_magnitude(self):
         return self.x ** 2 + self.y ** 2
     def magnitude(self):
@@ -42,36 +50,34 @@ class Vector2(NamedTuple):
     # Rotations assume screen/grid coordinates (y grows downward), so
     # UP.rotate_90_right() == RIGHT.
     def rotate_90_right(self):
-        return Vector2(-self.y, self.x)
+        return _new(Vector2, (-self[1], self[0]))
     def rotate_90_left(self):
-        return Vector2(self.y, -self.x)
+        return _new(Vector2, (self[1], -self[0]))
 
     def neighbors(self, diagonal=False):
-        ''' Adjacent positions with no bounds check. Diagonal=True includes all 8. '''
-        dirs = ALL_DIRECTIONS if diagonal else UNIT_DIRECTIONS
-        return [Vector2(self.x + d.x, self.y + d.y) for d in dirs]
+        ''' Adjacent positions with no bounds check. diagonal=True includes all 8. '''
+        x, y = self
+        return [_new(Vector2, (x + dx, y + dy)) for dx, dy in (ALL_DIRECTIONS if diagonal else UNIT_DIRECTIONS)]
 
     def __add__(self, other):
-        return Vector2(self.x + other[0], self.y + other[1])
-    def __radd__(self, other):
-        return Vector2(self.x + other[0], self.y + other[1])
+        return _new(Vector2, (self[0] + other[0], self[1] + other[1]))
+    __radd__ = __add__
     def __sub__(self, other):
-        return Vector2(self.x - other[0], self.y - other[1])
+        return _new(Vector2, (self[0] - other[0], self[1] - other[1]))
     def __rsub__(self, other):
-        return Vector2(other[0] - self.x, other[1] - self.y)
+        return _new(Vector2, (other[0] - self[0], other[1] - self[1]))
     def __neg__(self):
-        return Vector2(-self.x, -self.y)
+        return _new(Vector2, (-self[0], -self[1]))
     def __mul__(self, other):
         if isinstance(other, (int, float)):
-            return Vector2(self.x * other, self.y * other)
-        return Vector2(self.x * other[0], self.y * other[1])
-    def __rmul__(self, other):
-        return self.__mul__(other)
+            return _new(Vector2, (self[0] * other, self[1] * other))
+        return _new(Vector2, (self[0] * other[0], self[1] * other[1]))
+    __rmul__ = __mul__
     def __mod__(self, other):
         ''' Scalar or component-wise modulo, handy for wrap-around grids. '''
         if isinstance(other, (int, float)):
-            return Vector2(self.x % other, self.y % other)
-        return Vector2(self.x % other[0], self.y % other[1])
+            return _new(Vector2, (self[0] % other, self[1] % other))
+        return _new(Vector2, (self[0] % other[0], self[1] % other[1]))
 
     def __repr__(self):
         return f'Vector2({self.x}, {self.y})'
@@ -87,9 +93,9 @@ class Vector3(NamedTuple):
         return (self.x, self.y, self.z)
 
     def manhattan_distance(self, other):
-        return abs(self.x - other[0]) + abs(self.y - other[1]) + abs(self.z - other[2])
+        return abs(self[0] - other[0]) + abs(self[1] - other[1]) + abs(self[2] - other[2])
     def chebyshev_distance(self, other):
-        return max(abs(self.x - other[0]), abs(self.y - other[1]), abs(self.z - other[2]))
+        return max(abs(self[0] - other[0]), abs(self[1] - other[1]), abs(self[2] - other[2]))
     def sqr_magnitude(self):
         return self.x ** 2 + self.y ** 2 + self.z ** 2
     def magnitude(self):
@@ -98,41 +104,41 @@ class Vector3(NamedTuple):
         m = self.magnitude()
         return Vector3(self.x / m, self.y / m, self.z / m)
     def rounded(self):
-        return Vector3(int(round(self.x)), int(round(self.y)), int(round(self.z)))
+        return Vector3(*(int(round(c)) for c in self))
     def clamped(self, lower, upper):
         return Vector3(*(min(max(c, lower), upper) for c in self))
     def dot(self, other):
-        return self.x * other[0] + self.y * other[1] + self.z * other[2]
+        return self[0] * other[0] + self[1] * other[1] + self[2] * other[2]
     def cross(self, other):
+        x, y, z = self
         ox, oy, oz = other
-        return Vector3(self.y * oz - self.z * oy, self.z * ox - self.x * oz, self.x * oy - self.y * ox)
+        return Vector3(y * oz - z * oy, z * ox - x * oz, x * oy - y * ox)
 
     def neighbors(self):
         ''' The 6 face-adjacent positions. '''
         x, y, z = self
-        return [Vector3(x + 1, y, z), Vector3(x - 1, y, z), Vector3(x, y + 1, z),
-                Vector3(x, y - 1, z), Vector3(x, y, z + 1), Vector3(x, y, z - 1)]
+        return [_new(Vector3, (x + 1, y, z)), _new(Vector3, (x - 1, y, z)),
+                _new(Vector3, (x, y + 1, z)), _new(Vector3, (x, y - 1, z)),
+                _new(Vector3, (x, y, z + 1)), _new(Vector3, (x, y, z - 1))]
 
     def __add__(self, other):
-        return Vector3(self.x + other[0], self.y + other[1], self.z + other[2])
-    def __radd__(self, other):
-        return self.__add__(other)
+        return _new(Vector3, (self[0] + other[0], self[1] + other[1], self[2] + other[2]))
+    __radd__ = __add__
     def __sub__(self, other):
-        return Vector3(self.x - other[0], self.y - other[1], self.z - other[2])
+        return _new(Vector3, (self[0] - other[0], self[1] - other[1], self[2] - other[2]))
     def __rsub__(self, other):
-        return Vector3(other[0] - self.x, other[1] - self.y, other[2] - self.z)
+        return _new(Vector3, (other[0] - self[0], other[1] - self[1], other[2] - self[2]))
     def __neg__(self):
-        return Vector3(-self.x, -self.y, -self.z)
+        return _new(Vector3, (-self[0], -self[1], -self[2]))
     def __mul__(self, other):
         if isinstance(other, (int, float)):
-            return Vector3(self.x * other, self.y * other, self.z * other)
-        return Vector3(self.x * other[0], self.y * other[1], self.z * other[2])
-    def __rmul__(self, other):
-        return self.__mul__(other)
+            return _new(Vector3, (self[0] * other, self[1] * other, self[2] * other))
+        return _new(Vector3, (self[0] * other[0], self[1] * other[1], self[2] * other[2]))
+    __rmul__ = __mul__
     def __mod__(self, other):
         if isinstance(other, (int, float)):
-            return Vector3(self.x % other, self.y % other, self.z % other)
-        return Vector3(self.x % other[0], self.y % other[1], self.z % other[2])
+            return _new(Vector3, (self[0] % other, self[1] % other, self[2] % other))
+        return _new(Vector3, (self[0] % other[0], self[1] % other[1], self[2] % other[2]))
 
     def __repr__(self):
         return f'Vector3({self.x}, {self.y}, {self.z})'
@@ -149,45 +155,43 @@ class Vector4(NamedTuple):
         return (self.x, self.y, self.z, self.t)
 
     def manhattan_distance(self, other):
-        return (abs(self.x - other[0]) + abs(self.y - other[1])
-                + abs(self.z - other[2]) + abs(self.t - other[3]))
+        return (abs(self[0] - other[0]) + abs(self[1] - other[1])
+                + abs(self[2] - other[2]) + abs(self[3] - other[3]))
     def chebyshev_distance(self, other):
-        return max(abs(self.x - other[0]), abs(self.y - other[1]),
-                   abs(self.z - other[2]), abs(self.t - other[3]))
+        return max(abs(self[0] - other[0]), abs(self[1] - other[1]),
+                   abs(self[2] - other[2]), abs(self[3] - other[3]))
     def sqr_magnitude(self):
         return self.x ** 2 + self.y ** 2 + self.z ** 2 + self.t ** 2
     def magnitude(self):
         return sqrt(self.sqr_magnitude())
     def normalized(self):
         m = self.magnitude()
-        return Vector4(self.x / m, self.y / m, self.z / m, self.t / m)
+        return Vector4(*(c / m for c in self))
     def rounded(self):
         return Vector4(*(int(round(c)) for c in self))
     def clamped(self, lower, upper):
         return Vector4(*(min(max(c, lower), upper) for c in self))
     def dot(self, other):
-        return self.x * other[0] + self.y * other[1] + self.z * other[2] + self.t * other[3]
+        return self[0] * other[0] + self[1] * other[1] + self[2] * other[2] + self[3] * other[3]
 
     def __add__(self, other):
-        return Vector4(self.x + other[0], self.y + other[1], self.z + other[2], self.t + other[3])
-    def __radd__(self, other):
-        return self.__add__(other)
+        return _new(Vector4, (self[0] + other[0], self[1] + other[1], self[2] + other[2], self[3] + other[3]))
+    __radd__ = __add__
     def __sub__(self, other):
-        return Vector4(self.x - other[0], self.y - other[1], self.z - other[2], self.t - other[3])
+        return _new(Vector4, (self[0] - other[0], self[1] - other[1], self[2] - other[2], self[3] - other[3]))
     def __rsub__(self, other):
-        return Vector4(other[0] - self.x, other[1] - self.y, other[2] - self.z, other[3] - self.t)
+        return _new(Vector4, (other[0] - self[0], other[1] - self[1], other[2] - self[2], other[3] - self[3]))
     def __neg__(self):
-        return Vector4(-self.x, -self.y, -self.z, -self.t)
+        return _new(Vector4, (-self[0], -self[1], -self[2], -self[3]))
     def __mul__(self, other):
         if isinstance(other, (int, float)):
-            return Vector4(self.x * other, self.y * other, self.z * other, self.t * other)
-        return Vector4(self.x * other[0], self.y * other[1], self.z * other[2], self.t * other[3])
-    def __rmul__(self, other):
-        return self.__mul__(other)
+            return _new(Vector4, (self[0] * other, self[1] * other, self[2] * other, self[3] * other))
+        return _new(Vector4, (self[0] * other[0], self[1] * other[1], self[2] * other[2], self[3] * other[3]))
+    __rmul__ = __mul__
     def __mod__(self, other):
         if isinstance(other, (int, float)):
-            return Vector4(*(c % other for c in self))
-        return Vector4(*(c % o for c, o in zip(self, other)))
+            return _new(Vector4, tuple(c % other for c in self))
+        return _new(Vector4, tuple(c % o for c, o in zip(self, other)))
 
     def __repr__(self):
         return f'Vector4({self.x}, {self.y}, {self.z}, {self.t})'
@@ -216,25 +220,29 @@ ARROWS = {'^': UP, '>': RIGHT, 'v': DOWN, '<': LEFT}
 # Grid
 # ---------------------------------------------------------------------------
 
-class Grid2d:
+class Grid2d(dict):
     '''
     A sparse 2d grid with 0,0 at the top-left corner (y grows downward).
 
-    Reading a position that was never set returns default_val WITHOUT storing
-    it, so `in`, keys(), items() and len() only ever see cells you assigned.
-    Bounds grow as cells are set; call recompute_bounds() after deleting cells
-    to shrink them.
+    It is a dict of Vector2 -> value, so lookups, `in`, len(), keys(),
+    items() and iteration all run at plain-dict speed. Reading a position
+    that was never set returns default_val WITHOUT storing it, so `in`,
+    keys(), items() and len() only ever see cells you assigned.
+
+    Bounds grow as cells are set with grid[pos] = val. Call recompute_bounds()
+    after deleting cells to shrink them. (dict.update / setdefault bypass the
+    bounds tracking, so set cells with grid[pos] = val.)
     '''
 
     def __init__(self, default_val=None, initial_values=None):
-        self._grid = {}
+        super().__init__()
         self.default_val = default_val
         self.min_x = self.max_x = self.min_y = self.max_y = None
 
         if initial_values is not None:
             for y, row in enumerate(initial_values):
                 for x, val in enumerate(row):
-                    self[Vector2(x, y)] = val
+                    self[_new(Vector2, (x, y))] = val
 
     @classmethod
     def from_lines(cls, lines, default_val=None, convert=None, skip=None):
@@ -248,12 +256,12 @@ class Grid2d:
             for x, val in enumerate(row):
                 if skip is not None and val in skip:
                     continue
-                grid[Vector2(x, y)] = convert(val) if convert else val
+                grid[_new(Vector2, (x, y))] = convert(val) if convert else val
         return grid
 
     def copy(self):
         new = Grid2d(self.default_val)
-        new._grid = self._grid.copy()
+        dict.update(new, self)
         new.min_x, new.max_x, new.min_y, new.max_y = self.min_x, self.max_x, self.min_y, self.max_y
         return new
 
@@ -277,11 +285,11 @@ class Grid2d:
 
     def recompute_bounds(self):
         ''' Shrink bounds to the cells that are actually set. '''
-        if not self._grid:
+        if not self:
             self.min_x = self.max_x = self.min_y = self.max_y = None
             return
-        xs = [p[0] for p in self._grid]
-        ys = [p[1] for p in self._grid]
+        xs = [p[0] for p in self]
+        ys = [p[1] for p in self]
         self.min_x, self.max_x, self.min_y, self.max_y = min(xs), max(xs), min(ys), max(ys)
 
     def positions(self):
@@ -290,12 +298,9 @@ class Grid2d:
             return
         for y in range(self.min_y, self.max_y + 1):
             for x in range(self.min_x, self.max_x + 1):
-                yield Vector2(x, y)
+                yield _new(Vector2, (x, y))
 
     # --- lookup ------------------------------------------------------------
-
-    def get(self, pos, default=None):
-        return self._grid.get(pos, default)
 
     def find(self, val):
         ''' First position (row by row) holding val, or None. '''
@@ -303,26 +308,18 @@ class Grid2d:
         return min(found, key=Vector2.to_yx_tuple) if found else None
 
     def find_all(self, val):
-        return [p for p, v in self._grid.items() if v == val]
-
-    def keys(self):
-        return self._grid.keys()
-
-    def values(self):
-        return self._grid.values()
-
-    def items(self):
-        return self._grid.items()
+        return [p for p, v in self.items() if v == val]
 
     # --- neighbors (only positions inside the bounds) ----------------------
 
     def _neighbors(self, v, dirs):
         x, y = v
+        min_x, max_x, min_y, max_y = self.min_x, self.max_x, self.min_y, self.max_y
         out = []
-        for d in dirs:
-            nx, ny = x + d.x, y + d.y
-            if self.min_x <= nx <= self.max_x and self.min_y <= ny <= self.max_y:
-                out.append(Vector2(nx, ny))
+        for dx, dy in dirs:
+            nx, ny = x + dx, y + dy
+            if min_x <= nx <= max_x and min_y <= ny <= max_y:
+                out.append(_new(Vector2, (nx, ny)))
         return out
 
     def get_cardinal_neighbors(self, v):
@@ -334,19 +331,16 @@ class Grid2d:
     def get_all_neighbors(self, v):
         return self._neighbors(v, ALL_DIRECTIONS)
 
-    # --- dunder ------------------------------------------------------------
+    # --- dict hooks --------------------------------------------------------
 
-    def __contains__(self, key):
-        return key in self._grid
-
-    def __getitem__(self, key):
-        return self._grid.get(key, self.default_val)
+    def __missing__(self, key):
+        return self.default_val
 
     def __setitem__(self, pos, val):
         x, y = pos
-        if not isinstance(pos, Vector2):
-            pos = Vector2(x, y)
-        self._grid[pos] = val
+        if type(pos) is not Vector2:
+            pos = _new(Vector2, (x, y))
+        dict.__setitem__(self, pos, val)
         if self.min_x is None:
             self.min_x = self.max_x = x
             self.min_y = self.max_y = y
@@ -355,15 +349,6 @@ class Grid2d:
         elif x > self.max_x: self.max_x = x
         if y < self.min_y: self.min_y = y
         elif y > self.max_y: self.max_y = y
-
-    def __delitem__(self, key):
-        del self._grid[key]
-
-    def __len__(self):
-        return len(self._grid)
-
-    def __iter__(self):
-        return iter(self._grid)
 
     def __str__(self):
         if self.min_x is None:

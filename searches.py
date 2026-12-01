@@ -133,11 +133,15 @@ def astar(start, is_goal_fn, heuristic_fn, cost_fn, get_neighbors_fn, get_key_fn
     start_key = get_key_fn(start)
     distances = {start_key: 0}
     parents = {start_key: None}
-    queue = PriorityQueue()
-    queue.put((start, 0), heuristic_fn(start))
+    # Heap entries are (priority, tiebreak, cost, node); the tiebreak counter
+    # means nodes are never compared. heappush/heappop are used directly
+    # because this loop is the hottest code in most searches.
+    tiebreak = count()
+    heap = [(heuristic_fn(start), next(tiebreak), 0, start)]
+    push, pop = heapq.heappush, heapq.heappop
 
-    while queue:
-        current, cost = queue.get()
+    while heap:
+        _, _, cost, current = pop(heap)
         current_key = get_key_fn(current)
         if cost > distances[current_key]:
             continue  # stale entry: a cheaper route to this node was already found
@@ -149,10 +153,11 @@ def astar(start, is_goal_fn, heuristic_fn, cost_fn, get_neighbors_fn, get_key_fn
         for neighbor in get_neighbors_fn(current):
             new_cost = cost + cost_fn(current, neighbor)
             neighbor_key = get_key_fn(neighbor)
-            if neighbor_key not in distances or new_cost < distances[neighbor_key]:
+            old_cost = distances.get(neighbor_key)
+            if old_cost is None or new_cost < old_cost:
                 distances[neighbor_key] = new_cost
                 parents[neighbor_key] = current
-                queue.put((neighbor, new_cost), new_cost + heuristic_fn(neighbor))
+                push(heap, (new_cost + heuristic_fn(neighbor), next(tiebreak), new_cost, neighbor))
 
     return SearchResponse(False, visited=set(distances), distances=distances)
 
