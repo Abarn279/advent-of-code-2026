@@ -1,4 +1,6 @@
 {
     "python.defaultInterpreterPath": "C:\\Python311\\python.exe",
-    "terminal.integrated.shellIntegration.enabled": false
+    "terminal.integrated.shellIntegration.enabled": false,
+    // Lets Pylance resolve `from aoc_utils import ...` in solution files.
+    "python.analysis.extraPaths": ["./helpers"]
 }

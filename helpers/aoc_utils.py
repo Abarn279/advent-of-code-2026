@@ -365,17 +365,16 @@ class Grid2d(dict):
 # ---------------------------------------------------------------------------
 # Input
 #
-# With no filename, these read inp/<day>.txt next to the calling script
-# (01.py -> inp/01.txt), no matter what the working directory is.
-# A relative filename is also resolved from the calling script's folder,
-# e.g. load_input('inp/01_example.txt').
+# With no filename, these read input.txt in the calling script's folder
+# (solutions/01/01.py -> solutions/01/input.txt), no matter what the
+# working directory is. A relative filename is also resolved from the
+# calling script's folder, e.g. load_input('example.txt').
 # ---------------------------------------------------------------------------
 
 def _input_path(filename, caller_file):
     base = os.path.dirname(os.path.abspath(caller_file))
     if filename is None:
-        day = os.path.basename(caller_file).split('.')[0]
-        filename = os.path.join('inp', f'{day}.txt')
+        filename = 'input.txt'
     return filename if os.path.isabs(filename) else os.path.join(base, filename)
 
 
