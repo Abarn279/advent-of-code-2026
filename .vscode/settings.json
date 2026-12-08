@@ -2,5 +2,7 @@
     "python.defaultInterpreterPath": "C:\\Python311\\python.exe",
     "terminal.integrated.shellIntegration.enabled": false,
     // Lets Pylance resolve `from aoc_utils import ...` in solution files.
-    "python.analysis.extraPaths": ["./helpers"]
+    "python.analysis.extraPaths": ["./helpers"],
+    // Lets `py 03.py` find aoc_utils in terminals VS Code opens for this repo.
+    "terminal.integrated.env.windows": { "PYTHONPATH": "${workspaceFolder}\\helpers" }
 }

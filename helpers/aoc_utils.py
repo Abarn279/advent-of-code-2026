@@ -4,6 +4,12 @@ import sys
 from math import sqrt
 from typing import NamedTuple
 
+#-----------------------------------
+# HELPER UTILS NOTE!
+#
+# HELPERS HAVE BEEN AI-ASSISTED FROM PAST YEARS. Look at my earlier (2025 and before) repos if you're curious on the hand-written versions - all of these were hand written then I had AI update thenm to clean up inputs/outputs/etc.
+# ----------------------------------
+
 
 # ---------------------------------------------------------------------------
 # Vectors
